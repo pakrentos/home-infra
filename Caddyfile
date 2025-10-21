@@ -1,0 +1,51 @@
+{$N8N_SUBDOMAIN}.{$DOMAIN_NAME} {
+    log
+
+    tls {$SSL_EMAIL}
+
+    @dashboard {
+        not path /webhook/* /webhook-test/*
+    }
+
+    basic_auth @dashboard {
+        {$CADDY_USER} {$CADDY_AUTH_PASS_HASH}
+    }
+
+    reverse_proxy n8n:5678
+}
+
+{$ANKI_UI_SUBDOMAIN}.{$DOMAIN_NAME} {
+    log
+    tls {$SSL_EMAIL}
+
+    basic_auth {
+        {$CADDY_USER} {$CADDY_AUTH_PASS_HASH}
+    }
+
+    reverse_proxy anki-desktop:3000
+}
+
+{$VPN_SUBDOMAIN}.{$DOMAIN_NAME} {
+    encode gzip
+    tls {
+        protocols tls1.3
+    }
+
+    route /{$VPN_DASHBOARD_ROUTE}/* {
+        basic_auth {
+            {$CADDY_USER} {$CADDY_AUTH_PASS_HASH}
+        }
+        reverse_proxy 3xui_app:14888
+    }
+
+    reverse_proxy 3xui_app:12345
+
+    header {
+        Strict-Transport-Security "max-age=31536000;"
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+
+    respond "Not Found" 404
+}

@@ -1,0 +1,120 @@
+volumes:
+  db_storage:
+  n8n_storage:
+  db_agent_storage:
+  caddy_data:
+  caddy_config:
+  anki_desktop_storage:
+
+services:
+  postgres:
+    image: postgres:16
+    restart: always
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_NON_ROOT_USER
+      - POSTGRES_NON_ROOT_PASSWORD
+    volumes:
+      - db_storage:/var/lib/postgresql/data
+      - ./init-data.sh:/docker-entrypoint-initdb.d/init-data.sh
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h localhost -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres_agent:
+    image: postgres:16
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_AGENT_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_AGENT_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_AGENT_DB}
+    volumes:
+      - db_agent_storage:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h localhost -U ${POSTGRES_AGENT_USER} -d ${POSTGRES_AGENT_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pandoc:
+    image: pandoc/core
+    restart: always
+    command: ["server", "--port=8080"]
+  
+  anki-desktop:
+    image: mlcivilengineer/anki-desktop-docker:main
+    restart: always
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - DOCKER_MODS=linuxserver/mods:universal-package-install
+      - INSTALL_PACKAGES=language-pack-zh-hans|fonts-arphic-ukai|fonts-arphic-uming|fonts-ipafont-mincho|fonts-ipafont-gothic|fonts-unfonts-core
+    volumes:
+      - anki_desktop_storage:/config
+    expose:
+      - "3000" # Web UI
+      - "8765" # AnkiConnect
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    restart: always
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB}
+      - DB_POSTGRESDB_USER=${POSTGRES_NON_ROOT_USER}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_NON_ROOT_PASSWORD}
+
+      - N8N_HOST=${N8N_SUBDOMAIN}.${DOMAIN_NAME}
+      - N8N_PROTOCOL=https
+
+      - WEBHOOK_URL=https://${N8N_SUBDOMAIN}.${DOMAIN_NAME}/
+    volumes:
+      - n8n_storage:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres_agent:
+        condition: service_healthy
+      pandoc:
+        condition: service_started
+      anki-desktop:
+        condition: service_started
+
+  3xui:
+    image: ghcr.io/mhsanaei/3x-ui:latest
+    container_name: 3xui_app
+    volumes:
+      - ./xui/db:/etc/x-ui/
+      - ./xui/cert:/root/cert/
+    environment:
+      XRAY_VMESS_AEAD_FORCED: "false"
+      XUI_ENABLE_FAIL2BAN: "true"
+    tty: true
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      - N8N_SUBDOMAIN=${N8N_SUBDOMAIN}
+      - ANKI_SUBDOMAIN=${ANKI_SUBDOMAIN}
+      - DOMAIN_NAME=${DOMAIN_NAME}
+      - SSL_EMAIL=${SSL_EMAIL}
+      - ANKI_UI_SUBDOMAIN=${ANKI_UI_SUBDOMAIN}
+      - VPN_SUBDOMAIN=${VPN_SUBDOMAIN}
+      - CADDY_AUTH_PASS_HASH=${CADDY_AUTH_PASS_HASH}
+      - VPN_DASHBOARD_ROUTE=${VPN_DASHBOARD_ROUTE}
+      - CADDY_USER=${CADDY_USER}
